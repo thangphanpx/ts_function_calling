@@ -6,5 +6,6 @@ import { FakeDataService } from './fake-data.service';
 @Module({
     controllers: [AnalyticsController],
     providers: [AnalyticsService, FakeDataService],
+    exports: [AnalyticsService],
 })
 export class AnalyticsModule { }

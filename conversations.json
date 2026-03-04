@@ -1,0 +1,28 @@
+{
+  "user-cli-default": [
+    {
+      "role": "user",
+      "content": "hello"
+    },
+    {
+      "role": "assistant",
+      "content": "Xin chào! Tôi là trợ lý AI phân tích kinh doanh của bạn. 📊\n\nHôm nay là **Thứ Tư, ngày 4 tháng 3 năm 2026**. Tôi đã sẵn sàng truy cập vào hệ thống dữ liệu để hỗ trợ bạn các công việc sau:\n\n*   **Phân tích doanh số & doanh thu:** Theo dõi số lượng bán, doanh thu, lợi nhuận của tháng này (03/2026) hoặc các kỳ trước.\n*   **Đánh giá tăng trưởng:** Xem chỉ số MoM (tháng/tháng), YoY (năm/năm) và dự báo xu hướng.\n*   **Xếp hạng sản phẩm:** Tìm ra top những sản phẩm bán chạy nhất hoặc tăng trưởng nhanh nhất.\n*   **Lập kế hoạch phát triển:** Tạo mục tiêu và kế hoạch hành động cho các tháng tới dựa trên dữ liệu thực tế.\n\nBạn muốn kiểm tra tình hình kinh doanh của tháng 2 vừa qua hay xem dự báo cho tháng 3 này không? Hãy cho tôi biết nhu cầu của bạn nhé!"
+    },
+    {
+      "role": "user",
+      "content": "tôi còn bao nhiêu token và request"
+    },
+    {
+      "role": "assistant",
+      "content": "Rất tiếc, tôi không có quyền truy cập vào thông tin hệ thống về tài khoản, số lượng **token** hay **số lượng request (lượt yêu cầu)** còn lại của bạn trên nền tảng này.\n\nTôi chỉ có thể truy cập vào các dữ liệu kinh doanh của hệ thống (doanh số, doanh thu, sản phẩm...) thông qua các công cụ phân tích đã được thiết lập.\n\nĐể biết thông tin về giới hạn sử dụng, bạn vui lòng kiểm tra trong phần:\n1. **Cài đặt tài khoản (Account Settings)** của ứng dụng.\n2. **Trình quản lý gói cước/API Dashboard** (nếu bạn đang sử dụng phiên bản dành cho nhà phát triển).\n\nNếu bạn cần hỗ trợ về **dữ liệu kinh doanh** (ví dụ: doanh số tháng 3/2026), tôi luôn sẵn sàng hỗ trợ!"
+    },
+    {
+      "role": "user",
+      "content": "hello"
+    },
+    {
+      "role": "assistant",
+      "content": "Xin chào! Tôi có thể giúp gì cho bạn trong việc phân tích kinh doanh hôm nay?\n\nHiện tại đang là **tháng 3 năm 2026**. Bạn có muốn:\n* Kiểm tra **doanh số và lợi nhuận** của tháng 2 vừa qua?\n* Xem danh sách **Top sản phẩm** bán chạy nhất?\n* Hay lập **kế hoạch mục tiêu** cho quý 2 sắp tới?\n\nHãy cho tôi biết nhu cầu của bạn nhé!"
+    }
+  ]
+}
