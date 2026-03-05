@@ -1,10 +1,7 @@
-import {
-    GoogleGenerativeAI,
-    GenerativeModel,
-    ChatSession,
-    FunctionCallingMode,
-} from '@google/generative-ai';
+import OpenAI from 'openai';
 import * as dotenv from 'dotenv';
+import * as fs from 'fs';
+import * as path from 'path';
 import { analyticsFunctions } from './function-declarations';
 import {
     getSalesData,
@@ -14,7 +11,7 @@ import {
     generateProductPlan,
     compareProducts,
 } from './api-functions';
-import { ChatMessage, FunctionCallResult } from './types';
+import { ChatMessage } from './types';
 
 dotenv.config();
 
@@ -90,199 +87,214 @@ Các function có sẵn:
 }
 
 // ============================================================
-// ANALYTICS CHATBOT ENGINE
+// CONVERT GEMINI SCHEMA → OPENAI SCHEMA (cho CLIProxyAPI)
 // ============================================================
+function convertTools(geminiFunctions: any[]): any[] {
+    return geminiFunctions.map(fn => ({
+        type: 'function',
+        function: {
+            name: fn.name,
+            description: fn.description,
+            parameters: {
+                type: 'object',
+                properties: Object.fromEntries(
+                    Object.entries(fn.parameters.properties).map(([key, prop]: [string, any]) => [
+                        key,
+                        {
+                            type: prop.type.toLowerCase(),
+                            description: prop.description,
+                            ...(prop.enum ? { enum: prop.enum } : {}),
+                            ...(prop.items ? { items: { type: prop.items.type.toLowerCase() } } : {}),
+                        },
+                    ])
+                ),
+                required: fn.parameters.required || [],
+            },
+        },
+    }));
+}
+
+// ============================================================
+// ANALYTICS CHATBOT ENGINE — dùng CLIProxyAPI qua OpenAI SDK
+// ============================================================
+interface ConversationEntry {
+    role: 'user' | 'assistant' | 'system' | 'tool';
+    content: string;
+    tool_call_id?: string;
+    tool_calls?: any[];
+    name?: string;
+}
+
 export class AnalyticsChatbot {
-    private genAI: GoogleGenerativeAI;
-    private model: GenerativeModel;
-    private chatSession: ChatSession;
-    private conversationHistory: ChatMessage[] = [];
+    private client: OpenAI;
+    private conversationHistory: ConversationEntry[] = [];
     private maxHistoryMessages: number;
+    private userId: string;
+    private dbPath: string;
 
-    constructor() {
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey || apiKey === 'your_gemini_api_key_here') {
-            throw new Error(
-                '❌ Thiếu GEMINI_API_KEY! Hãy điền API key vào .env\n   Lấy miễn phí tại: https://aistudio.google.com/apikey'
-            );
-        }
-
+    constructor(userId: string = 'default') {
+        this.userId = userId;
+        this.dbPath = path.resolve(process.cwd(), 'conversations.json');
         this.maxHistoryMessages = parseInt(process.env.MAX_HISTORY_MESSAGES || '20');
-        this.genAI = new GoogleGenerativeAI(apiKey);
 
-        const modelName = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
-
-        // System prompt được build lúc khởi động với thời gian thực tế
-        const systemPrompt = buildSystemPrompt();
+        const baseURL = process.env.NINE_ROUTER_URL || 'http://127.0.0.1:8317/v1';
+        const apiKey = process.env.NINE_ROUTER_KEY || 'my-local-key';
 
         if (process.env.DEBUG === 'true') {
-            console.log('\n[DEBUG] System Prompt:\n', systemPrompt, '\n');
+            console.log(`[DEBUG] CLIProxy URL : ${baseURL}`);
+            console.log(`[DEBUG] Model        : ${process.env.GEMINI_MODEL || 'gc/gemini-3-flash-preview'}`);
         }
 
-        this.model = this.genAI.getGenerativeModel({
-            model: modelName,
-            systemInstruction: systemPrompt,
-            tools: [{ functionDeclarations: analyticsFunctions }],
-            toolConfig: { functionCallingConfig: { mode: FunctionCallingMode.AUTO } },
-        });
-
-        this.chatSession = this.model.startChat({ history: [] });
+        this.client = new OpenAI({ baseURL, apiKey });
+        this.loadHistory();
     }
 
-    /**
-     * Gửi tin nhắn và nhận câu trả lời từ AI
-     * Vòng lặp function calling: Gemini → gọi API → gửi kết quả lại → Gemini tổng hợp
-     */
+    // -------------------------------------------------------
+    // LOAD / SAVE lịch sử hội thoại sang JSON cục bộ
+    // -------------------------------------------------------
+    private loadHistory(): void {
+        try {
+            if (fs.existsSync(this.dbPath)) {
+                const data = JSON.parse(fs.readFileSync(this.dbPath, 'utf8'));
+                this.conversationHistory = data[this.userId] || [];
+            }
+        } catch {
+            this.conversationHistory = [];
+        }
+    }
+
+    private saveHistory(): void {
+        try {
+            const data = fs.existsSync(this.dbPath)
+                ? JSON.parse(fs.readFileSync(this.dbPath, 'utf8'))
+                : {};
+            data[this.userId] = this.conversationHistory;
+            fs.writeFileSync(this.dbPath, JSON.stringify(data, null, 2));
+        } catch (e) {
+            console.error('Failed to save history:', e);
+        }
+    }
+
+    // -------------------------------------------------------
+    // CHAT — vòng lặp multi-turn với function calling
+    // -------------------------------------------------------
     async chat(userMessage: string): Promise<string> {
-        this.conversationHistory.push({
-            role: 'user',
-            parts: [{ text: userMessage }],
-        });
+        this.conversationHistory.push({ role: 'user', content: userMessage });
 
-        try {
-            let result = await this.chatSession.sendMessage(userMessage);
-            let response = result.response;
+        const messages: any[] = [
+            { role: 'system', content: buildSystemPrompt() },
+            ...this.conversationHistory,
+        ];
 
-            // Vòng lặp xử lý function calling (Gemini có thể gọi nhiều lần)
-            while (response.functionCalls() && response.functionCalls()!.length > 0) {
-                const functionCalls = response.functionCalls()!;
+        const model = process.env.GEMINI_MODEL || 'gc/gemini-3-flash-preview';
+        const tools = convertTools(analyticsFunctions);
+        let finalAnswer = '';
 
-                if (process.env.DEBUG === 'true') {
-                    console.log(`\n[DEBUG] Gemini gọi ${functionCalls.length} function(s):`);
-                    functionCalls.forEach((fc) =>
-                        console.log(`  → ${fc.name}(${JSON.stringify(fc.args)})`)
-                    );
-                }
-
-                // Gọi song song tất cả functions để giảm latency
-                const callResults = await Promise.all(
-                    functionCalls.map(async (fc) => {
-                        const { data, error } = await this.executeFunctionSafe(
-                            fc.name,
-                            fc.args as Record<string, unknown>
-                        );
-                        return { name: fc.name, data, error };
-                    })
-                );
+        while (true) {
+            try {
+                const response = await (this.client.chat.completions.create as any)({
+                    model,
+                    messages,
+                    tools,
+                    tool_choice: 'auto',
+                    stream: false,
+                });
 
                 if (process.env.DEBUG === 'true') {
-                    callResults.forEach((r) => {
-                        if (r.error) console.log(`  ✗ ${r.name}: ${r.error}`);
-                        else console.log(`  ✓ ${r.name}: OK`);
-                    });
+                    console.log('\n[DEBUG] CLIProxy Response:', JSON.stringify(response, null, 2));
                 }
 
-                // Gửi kết quả về Gemini — kể cả lỗi cũng gửi để AI phản hồi đúng
-                const functionResponseParts = callResults.map((r) => ({
-                    functionResponse: {
-                        name: r.name,
-                        response: r.error
-                            ? { error: r.error }          // API lỗi → gửi error message
-                            : { result: r.data },          // API OK  → gửi data
-                    },
-                }));
+                if (!response?.choices?.length) {
+                    throw new Error(`Proxy trả về response rỗng: ${JSON.stringify(response)}`);
+                }
 
-                result = await this.chatSession.sendMessage(functionResponseParts);
-                response = result.response;
+                const choice = response.choices[0];
+                const message = choice.message;
+
+                if (choice.finish_reason === 'tool_calls' && message.tool_calls?.length) {
+                    messages.push(message);
+
+                    for (const toolCall of message.tool_calls) {
+                        const args = JSON.parse(toolCall.function.arguments);
+                        const result = await this.executeFunction(toolCall.function.name, args);
+                        messages.push({
+                            role: 'tool',
+                            tool_call_id: toolCall.id,
+                            content: JSON.stringify(result),
+                        });
+
+                        if (process.env.DEBUG === 'true') {
+                            console.log(`[DEBUG] Tool ${toolCall.function.name}:`, result);
+                        }
+                    }
+                } else {
+                    // finish_reason === 'stop' hoặc model tự kết thúc
+                    finalAnswer = message.content || '';
+                    this.conversationHistory.push({ role: 'assistant', content: finalAnswer });
+                    break;
+                }
+
+            } catch (e: any) {
+                // Tự động retry khi gặp 429 rate limit
+                if (e?.status === 429) {
+                    const resetSecs: number = e?.error?.reset_seconds ?? 5;
+                    const waitMs = (resetSecs + 1) * 1000;
+                    process.stdout.write(`\r⏳ Rate limit — đợi ${resetSecs + 1}s rồi thử lại...`);
+                    await new Promise(r => setTimeout(r, waitMs));
+                    process.stdout.write('\r' + ' '.repeat(50) + '\r');
+                    continue; // thử lại vòng lặp
+                }
+                console.error('LLM Error:', e);
+                return `❌ Lỗi kết nối CLIProxy: ${e.message}`;
             }
-
-            const finalAnswer = response.text();
-
-            this.conversationHistory.push({
-                role: 'model',
-                parts: [{ text: finalAnswer }],
-            });
-
-            this.trimHistory();
-            return finalAnswer;
-
-        } catch (error: unknown) {
-            const msg = error instanceof Error ? error.message : String(error);
-            // Lỗi Gemini API (không phải lỗi NestJS)
-            throw new Error(`Lỗi Gemini API: ${msg}`);
         }
+
+        this.trimHistory();
+        this.saveHistory();
+        return finalAnswer;
     }
 
-    /**
-     * Thực thi function và bắt lỗi — luôn trả về object { data?, error? }
-     * Không throw để Gemini vẫn nhận được phản hồi và biết cách xử lý
-     */
-    private async executeFunctionSafe(
-        name: string,
-        args: Record<string, unknown>
-    ): Promise<{ data?: unknown; error?: string }> {
+    // -------------------------------------------------------
+    // EXECUTE FUNCTION
+    // -------------------------------------------------------
+    private async executeFunction(name: string, args: any): Promise<any> {
         try {
-            const data = await this.executeFunction(name, args);
-            return { data };
-        } catch (err: unknown) {
-            const raw = err instanceof Error ? err.message : String(err);
-
-            // Phân loại lỗi để gửi message có ý nghĩa cho Gemini
-            let errorMsg: string;
-            if (raw.includes('ECONNREFUSED') || raw.includes('ENOTFOUND') || raw.includes('timeout')) {
-                errorMsg = `KHÔNG_THỂ_KẾT_NỐI_API: NestJS API tại ${process.env.NESTJS_API_BASE_URL} không phản hồi. Hệ thống có thể đang offline.`;
-            } else if (raw.includes('404')) {
-                errorMsg = `LỖI_404: Endpoint không tồn tại trên NestJS API.`;
-            } else if (raw.includes('500') || raw.includes('Internal')) {
-                errorMsg = `LỖI_500: NestJS API gặp lỗi nội bộ.`;
-            } else if (raw.includes('401') || raw.includes('403')) {
-                errorMsg = `LỖI_XÁC_THỰC: Không có quyền truy cập API. Kiểm tra NESTJS_API_KEY.`;
-            } else {
-                errorMsg = `LỖI_API: ${raw}`;
+            switch (name) {
+                case 'getSalesData': return await getSalesData(args);
+                case 'getRevenueData': return await getRevenueData(args);
+                case 'getGrowthMetrics': return await getGrowthMetrics(args);
+                case 'getTopProducts': return await getTopProducts(args);
+                case 'generateProductPlan': return await generateProductPlan(args);
+                case 'compareProducts': return await compareProducts(args);
+                default: throw new Error(`Function không tồn tại: ${name}`);
             }
-
-            return { error: errorMsg };
+        } catch (err: any) {
+            return { error: `API Error: ${err.message}` };
         }
     }
 
-    /**
-     * Map tên function → gọi function tương ứng
-     */
-    private async executeFunction(
-        name: string,
-        args: Record<string, unknown>
-    ): Promise<unknown> {
-        switch (name) {
-            case 'getSalesData':
-                return getSalesData(args as Parameters<typeof getSalesData>[0]);
-            case 'getRevenueData':
-                return getRevenueData(args as Parameters<typeof getRevenueData>[0]);
-            case 'getGrowthMetrics':
-                return getGrowthMetrics(args as Parameters<typeof getGrowthMetrics>[0]);
-            case 'getTopProducts':
-                return getTopProducts(args as Parameters<typeof getTopProducts>[0]);
-            case 'generateProductPlan':
-                return generateProductPlan(args as Parameters<typeof generateProductPlan>[0]);
-            case 'compareProducts':
-                return compareProducts(args as Parameters<typeof compareProducts>[0]);
-            default:
-                throw new Error(`Function không tồn tại: ${name}`);
-        }
-    }
-
-    /**
-     * Giữ tối đa N tin nhắn để tiết kiệm token
-     */
     private trimHistory(): void {
         if (this.conversationHistory.length > this.maxHistoryMessages) {
-            const excess = this.conversationHistory.length - this.maxHistoryMessages;
-            this.conversationHistory.splice(0, excess);
+            this.conversationHistory.splice(0, this.conversationHistory.length - this.maxHistoryMessages);
         }
     }
 
     reset(): void {
         this.conversationHistory = [];
-        this.chatSession = this.model.startChat({ history: [] });
+        this.saveHistory();
         console.log('✅ Đã reset cuộc trò chuyện');
     }
 
     getHistory(): ChatMessage[] {
-        return this.conversationHistory;
+        return this.conversationHistory.map(m => ({
+            role: m.role as any,
+            parts: [{ text: m.content }],
+        }));
     }
 
     getContextSummary(): string {
         const count = this.conversationHistory.length;
-        const userMessages = this.conversationHistory.filter((m) => m.role === 'user').length;
+        const userMessages = this.conversationHistory.filter(m => m.role === 'user').length;
         return `[Context: ${userMessages} câu hỏi | ${count} tin nhắn | Tối đa ${this.maxHistoryMessages}]`;
     }
 }
