@@ -125,9 +125,9 @@ async function main(): Promise<void> {
                 console.log(colorize('\n📭 Chưa có lịch sử trò chuyện\n', COLORS.yellow));
             } else {
                 console.log(colorize('\n📖 Lịch sử trò chuyện:\n', COLORS.yellow, COLORS.bright));
-                history.forEach((msg, i) => {
+                history.forEach((msg: any, i: number) => {
                     const role = msg.role === 'user' ? colorize('👤 Bạn', COLORS.blue) : colorize('🤖 AI', COLORS.green);
-                    const text = msg.parts[0]?.text || '';
+                    const text = msg.parts?.[0]?.text || '';
                     const preview = text.length > 100 ? text.substring(0, 100) + '...' : text;
                     console.log(`${i + 1}. ${role}: ${preview}`);
                 });
