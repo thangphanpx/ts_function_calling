@@ -123,6 +123,7 @@ export class AnalyticsChatbot {
     private maxHistoryMessages: number;
     private dbPath = path.join(process.cwd(), 'conversations.json');
     private userId = 'user-cli-default';
+    private totalSessionRequests = 0;
 
     constructor() {
         // Chỉ dùng NINE_ROUTER_KEY theo yêu cầu của user
@@ -179,6 +180,7 @@ export class AnalyticsChatbot {
 
         while (true) {
             try {
+                this.totalSessionRequests++;
                 const response = await this.client.chat.completions.create({
                     model,
                     messages,
@@ -224,9 +226,8 @@ export class AnalyticsChatbot {
                 if (e?.status === 429) {
                     const resetSecs = e?.error?.reset_seconds ?? 5;
                     const waitMs = (resetSecs + 1) * 1000;
-                    process.stdout.write(`\r⏳ Rate limit hit (9Router) — đợi ${resetSecs + 1}s rồi thử lại...`);
+                    process.stdout.write(`\n🚫 Bị giới hạn (Total: ${this.totalSessionRequests} requests). Chờ ${resetSecs + 1}s...\n`);
                     await new Promise(r => setTimeout(r, waitMs));
-                    process.stdout.write('\r' + ' '.repeat(60) + '\r');
                     continue; // thử lại vòng lặp
                 }
                 console.error('LLM Error:', e);
@@ -278,6 +279,6 @@ export class AnalyticsChatbot {
     getContextSummary(): string {
         const count = this.conversationHistory.length;
         const userMessages = this.conversationHistory.filter((m) => m.role === 'user').length;
-        return `[Context: ${userMessages} câu hỏi | ${count} tin nhắn | Tối đa ${this.maxHistoryMessages}]`;
+        return `[Requests: ${this.totalSessionRequests} | Context: ${userMessages} câu hỏi | ${count} tin nhắn]`;
     }
 }
