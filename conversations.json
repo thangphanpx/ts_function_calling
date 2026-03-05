@@ -23,6 +23,38 @@
     {
       "role": "assistant",
       "content": "Xin chào! Tôi có thể giúp gì cho bạn trong việc phân tích kinh doanh hôm nay?\n\nHiện tại đang là **tháng 3 năm 2026**. Bạn có muốn:\n* Kiểm tra **doanh số và lợi nhuận** của tháng 2 vừa qua?\n* Xem danh sách **Top sản phẩm** bán chạy nhất?\n* Hay lập **kế hoạch mục tiêu** cho quý 2 sắp tới?\n\nHãy cho tôi biết nhu cầu của bạn nhé!"
+    },
+    {
+      "role": "user",
+      "content": "blo"
+    },
+    {
+      "role": "assistant",
+      "content": "Tôi xin lỗi, tôi không hiểu yêu cầu \"blo\" của bạn. Bạn có thể giải thích rõ hơn hoặc đặt câu hỏi khác được không?\n\nNếu bạn muốn biết thông tin về doanh số, doanh thu, tăng trưởng hay sản phẩm, tôi có thể hỗ trợ ngay."
+    },
+    {
+      "role": "user",
+      "content": "doanh thu tháng này"
+    },
+    {
+      "role": "assistant",
+      "content": "Tuyệt vời! Dưới đây là báo cáo doanh thu của tháng này (Tháng 3/2026):\n\n*   **Tổng doanh thu:** **7.43 tỷ VNĐ**\n*   **Lợi nhuận gộp:** **3.25 tỷ VNĐ**\n*   **Lợi nhuận ròng:** **1.40 tỷ VNĐ**\n*   **Biên lợi nhuận:** **18.9%**\n*   **Tăng trưởng so với tháng trước:** **+4%**\n\n**Nhận xét:**\nDoanh thu tháng 3/2026 đạt 7.43 tỷ VNĐ với mức tăng trưởng 4% so với tháng 2/2026. Đây là một tín hiệu tích cực cho thấy sự phát triển của doanh nghiệp. Biên lợi nhuận ròng 18.9% cho thấy hoạt động kinh doanh đang có hiệu quả tốt.\n\nBạn có muốn xem chi tiết hơn về các chỉ số tăng trưởng hoặc top sản phẩm đóng góp vào doanh thu này không?"
+    },
+    {
+      "role": "user",
+      "content": "tháng sau"
+    },
+    {
+      "role": "assistant",
+      "content": "Hiện tại, tôi không thể cung cấp số liệu doanh thu thực tế cho **tháng sau (tháng 4/2026)** vì dữ liệu đó chưa được phát sinh. Hệ thống của chúng ta chỉ có thể truy xuất dữ liệu đã xảy ra hoặc đưa ra dự báo tăng trưởng.\n\nBạn có muốn tôi:\n1.  **Dự báo tốc độ tăng trưởng** cho tháng 4/2026 không? (Tăng trưởng doanh số, không phải doanh thu cụ thể).\n2.  **Lập kế hoạch phát triển sản phẩm** cho tháng 4/2026 với các mục tiêu doanh thu dự kiến không?"
+    },
+    {
+      "role": "user",
+      "content": "tháng trc"
+    },
+    {
+      "role": "assistant",
+      "content": "Tuyệt vời! Dưới đây là báo cáo doanh thu của **tháng trước (Tháng 2/2026)**:\n\n*   **Tổng doanh thu:** **7.35 tỷ VNĐ**\n*   **Lợi nhuận gộp:** **3.21 tỷ VNĐ**\n*   **Lợi nhuận ròng:** **1.43 tỷ VNĐ**\n*   **Biên lợi nhuận:** **19.5%**\n*   **Tăng trưởng so với tháng 1/2026:** **+5.1%**\n\n**Nhận xét:**\nDoanh thu tháng 2/2026 đạt 7.35 tỷ VNĐ, tăng trưởng 5.1% so với tháng 1/2026. Mặc dù doanh thu tháng 2 thấp hơn một chút so với tháng 3 (7.43 tỷ VNĐ), nhưng tỷ lệ tăng trưởng so với kỳ trước đó lại cao hơn. Biên lợi nhuận ròng vẫn giữ ở mức tốt là 19.5%.\n\nBạn có muốn tôi so sánh chi tiết doanh thu và lợi nhuận giữa tháng 2 và tháng 3 không?"
     }
   ]
 }

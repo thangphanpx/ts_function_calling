@@ -220,6 +220,15 @@ export class AnalyticsChatbot {
                     break;
                 }
             } catch (e: any) {
+                // Tự động retry khi gặp 429 rate limit
+                if (e?.status === 429) {
+                    const resetSecs = e?.error?.reset_seconds ?? 5;
+                    const waitMs = (resetSecs + 1) * 1000;
+                    process.stdout.write(`\r⏳ Rate limit hit (9Router) — đợi ${resetSecs + 1}s rồi thử lại...`);
+                    await new Promise(r => setTimeout(r, waitMs));
+                    process.stdout.write('\r' + ' '.repeat(60) + '\r');
+                    continue; // thử lại vòng lặp
+                }
                 console.error('LLM Error:', e);
                 return `❌ Lỗi 9Router: ${e.message}`;
             }
