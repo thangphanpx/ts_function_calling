@@ -1,9 +1,9 @@
 import {
-    GoogleGenerativeAI,
+    VertexAI,
     GenerativeModel,
     ChatSession,
     FunctionCallingMode,
-} from '@google/generative-ai';
+} from '@google-cloud/vertexai';
 import * as dotenv from 'dotenv';
 import { analyticsFunctions } from './function-declarations';
 import {
@@ -14,7 +14,7 @@ import {
     generateProductPlan,
     compareProducts,
 } from './api-functions';
-import { ChatMessage, FunctionCallResult } from './types';
+import { ChatMessage } from './types';
 
 dotenv.config();
 
@@ -90,49 +90,49 @@ Các function có sẵn:
 }
 
 // ============================================================
-// ANALYTICS CHATBOT ENGINE
+// ANALYTICS CHATBOT ENGINE (Vertex AI Version)
 // ============================================================
 export class AnalyticsChatbot {
-    private genAI: GoogleGenerativeAI;
+    private vertexAI: VertexAI;
     private model: GenerativeModel;
     private chatSession: ChatSession;
     private conversationHistory: ChatMessage[] = [];
     private maxHistoryMessages: number;
+    private requestCount: number = 0;
 
     constructor() {
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+        const projectId = process.env.GCP_PROJECT_ID;
+        const location = process.env.GCP_LOCATION || 'us-central1';
+
+        if (!projectId || projectId === 'your-project-id-here') {
             throw new Error(
-                '❌ Thiếu GEMINI_API_KEY! Hãy điền API key vào .env\n   Lấy miễn phí tại: https://aistudio.google.com/apikey'
+                '❌ Thiếu GCP_PROJECT_ID! Hãy điền Project ID vào .env'
             );
         }
 
         this.maxHistoryMessages = parseInt(process.env.MAX_HISTORY_MESSAGES || '20');
-        this.genAI = new GoogleGenerativeAI(apiKey);
+        this.vertexAI = new VertexAI({ project: projectId, location: location });
 
-        const modelName = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
-
-        // System prompt được build lúc khởi động với thời gian thực tế
+        const modelName = process.env.GEMINI_MODEL || 'gemini-1.5-flash';
         const systemPrompt = buildSystemPrompt();
 
         if (process.env.DEBUG === 'true') {
-            console.log('\n[DEBUG] System Prompt:\n', systemPrompt, '\n');
+            console.log('\n[DEBUG] Vertex AI System Prompt:\n', systemPrompt, '\n');
         }
 
-        this.model = this.genAI.getGenerativeModel({
+        this.model = this.vertexAI.getGenerativeModel({
             model: modelName,
-            systemInstruction: systemPrompt,
-            tools: [{ functionDeclarations: analyticsFunctions }],
+            systemInstruction: {
+                role: 'system',
+                parts: [{ text: systemPrompt }]
+            },
+            tools: [{ functionDeclarations: analyticsFunctions as any }],
             toolConfig: { functionCallingConfig: { mode: FunctionCallingMode.AUTO } },
         });
 
         this.chatSession = this.model.startChat({ history: [] });
     }
 
-    /**
-     * Gửi tin nhắn và nhận câu trả lời từ AI
-     * Vòng lặp function calling: Gemini → gọi API → gửi kết quả lại → Gemini tổng hợp
-     */
     async chat(userMessage: string): Promise<string> {
         this.conversationHistory.push({
             role: 'user',
@@ -140,21 +140,32 @@ export class AnalyticsChatbot {
         });
 
         try {
+            this.requestCount++;
+            if (process.env.DEBUG === 'true') {
+                const { totalTokens } = await this.model.countTokens({ contents: [{ role: 'user', parts: [{ text: userMessage }] }] });
+                console.log(`\n[REQUEST #${this.requestCount}] Gửi tin nhắn đến Vertex AI... (Input Tokens: ${totalTokens})`);
+            }
+
             let result = await this.chatSession.sendMessage(userMessage);
             let response = result.response;
 
-            // Vòng lặp xử lý function calling (Gemini có thể gọi nhiều lần)
-            while (response.functionCalls() && response.functionCalls()!.length > 0) {
-                const functionCalls = response.functionCalls()!;
+            if (process.env.DEBUG === 'true' && response.usageMetadata) {
+                const meta = response.usageMetadata;
+                console.log(`[USAGE] Tokens: Prompt=${meta.promptTokenCount}, Candidates=${meta.candidatesTokenCount}, Total=${meta.totalTokenCount}`);
+            }
+
+            // Vòng lặp xử lý function calling
+            while (response.candidates?.[0]?.content?.parts?.some(p => p.functionCall)) {
+                const parts = response.candidates[0].content.parts;
+                const functionCalls = parts.filter(p => p.functionCall).map(p => p.functionCall!);
 
                 if (process.env.DEBUG === 'true') {
-                    console.log(`\n[DEBUG] Gemini gọi ${functionCalls.length} function(s):`);
+                    console.log(`\n[DEBUG] Vertex AI gọi ${functionCalls.length} function(s):`);
                     functionCalls.forEach((fc) =>
                         console.log(`  → ${fc.name}(${JSON.stringify(fc.args)})`)
                     );
                 }
 
-                // Gọi song song tất cả functions để giảm latency
                 const callResults = await Promise.all(
                     functionCalls.map(async (fc) => {
                         const { data, error } = await this.executeFunctionSafe(
@@ -172,21 +183,31 @@ export class AnalyticsChatbot {
                     });
                 }
 
-                // Gửi kết quả về Gemini — kể cả lỗi cũng gửi để AI phản hồi đúng
                 const functionResponseParts = callResults.map((r) => ({
                     functionResponse: {
                         name: r.name,
                         response: r.error
-                            ? { error: r.error }          // API lỗi → gửi error message
-                            : { result: r.data },          // API OK  → gửi data
+                            ? { error: r.error }
+                            : { result: r.data },
                     },
                 }));
 
-                result = await this.chatSession.sendMessage(functionResponseParts);
+                this.requestCount++;
+                if (process.env.DEBUG === 'true') {
+                    const { totalTokens } = await this.model.countTokens({ contents: [{ role: 'user', parts: functionResponseParts as any }] });
+                    console.log(`\n[REQUEST #${this.requestCount}] Gửi kết quả function calling đến Vertex AI... (Input Tokens: ${totalTokens})`);
+                }
+
+                result = await this.chatSession.sendMessage(functionResponseParts as any);
                 response = result.response;
+
+                if (process.env.DEBUG === 'true' && response.usageMetadata) {
+                    const meta = response.usageMetadata;
+                    console.log(`[USAGE] Tokens: Prompt=${meta.promptTokenCount}, Candidates=${meta.candidatesTokenCount}, Total=${meta.totalTokenCount}`);
+                }
             }
 
-            const finalAnswer = response.text();
+            const finalAnswer = response.candidates?.[0]?.content?.parts?.[0]?.text || '';
 
             this.conversationHistory.push({
                 role: 'model',
@@ -198,15 +219,10 @@ export class AnalyticsChatbot {
 
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
-            // Lỗi Gemini API (không phải lỗi NestJS)
-            throw new Error(`Lỗi Gemini API: ${msg}`);
+            throw new Error(`[BỊ BAN - TỔNG REQUEST: ${this.requestCount}] Lỗi Vertex AI API: ${msg}`);
         }
     }
 
-    /**
-     * Thực thi function và bắt lỗi — luôn trả về object { data?, error? }
-     * Không throw để Gemini vẫn nhận được phản hồi và biết cách xử lý
-     */
     private async executeFunctionSafe(
         name: string,
         args: Record<string, unknown>
@@ -216,53 +232,42 @@ export class AnalyticsChatbot {
             return { data };
         } catch (err: unknown) {
             const raw = err instanceof Error ? err.message : String(err);
-
-            // Phân loại lỗi để gửi message có ý nghĩa cho Gemini
             let errorMsg: string;
             if (raw.includes('ECONNREFUSED') || raw.includes('ENOTFOUND') || raw.includes('timeout')) {
-                errorMsg = `KHÔNG_THỂ_KẾT_NỐI_API: NestJS API tại ${process.env.NESTJS_API_BASE_URL} không phản hồi. Hệ thống có thể đang offline.`;
+                errorMsg = `KHÔNG_THỂ_KẾT_NỐI_API: NestJS API tại ${process.env.NESTJS_API_BASE_URL} không phản hồi.`;
             } else if (raw.includes('404')) {
                 errorMsg = `LỖI_404: Endpoint không tồn tại trên NestJS API.`;
             } else if (raw.includes('500') || raw.includes('Internal')) {
                 errorMsg = `LỖI_500: NestJS API gặp lỗi nội bộ.`;
-            } else if (raw.includes('401') || raw.includes('403')) {
-                errorMsg = `LỖI_XÁC_THỰC: Không có quyền truy cập API. Kiểm tra NESTJS_API_KEY.`;
             } else {
                 errorMsg = `LỖI_API: ${raw}`;
             }
-
             return { error: errorMsg };
         }
     }
 
-    /**
-     * Map tên function → gọi function tương ứng
-     */
     private async executeFunction(
         name: string,
         args: Record<string, unknown>
     ): Promise<unknown> {
         switch (name) {
             case 'getSalesData':
-                return getSalesData(args as Parameters<typeof getSalesData>[0]);
+                return getSalesData(args as any);
             case 'getRevenueData':
-                return getRevenueData(args as Parameters<typeof getRevenueData>[0]);
+                return getRevenueData(args as any);
             case 'getGrowthMetrics':
-                return getGrowthMetrics(args as Parameters<typeof getGrowthMetrics>[0]);
+                return getGrowthMetrics(args as any);
             case 'getTopProducts':
-                return getTopProducts(args as Parameters<typeof getTopProducts>[0]);
+                return getTopProducts(args as any);
             case 'generateProductPlan':
-                return generateProductPlan(args as Parameters<typeof generateProductPlan>[0]);
+                return generateProductPlan(args as any);
             case 'compareProducts':
-                return compareProducts(args as Parameters<typeof compareProducts>[0]);
+                return compareProducts(args as any);
             default:
                 throw new Error(`Function không tồn tại: ${name}`);
         }
     }
 
-    /**
-     * Giữ tối đa N tin nhắn để tiết kiệm token
-     */
     private trimHistory(): void {
         if (this.conversationHistory.length > this.maxHistoryMessages) {
             const excess = this.conversationHistory.length - this.maxHistoryMessages;
@@ -273,7 +278,7 @@ export class AnalyticsChatbot {
     reset(): void {
         this.conversationHistory = [];
         this.chatSession = this.model.startChat({ history: [] });
-        console.log('✅ Đã reset cuộc trò chuyện');
+        console.log('✅ Đã reset cuộc trò chuyện (Vertex AI)');
     }
 
     getHistory(): ChatMessage[] {
@@ -283,6 +288,6 @@ export class AnalyticsChatbot {
     getContextSummary(): string {
         const count = this.conversationHistory.length;
         const userMessages = this.conversationHistory.filter((m) => m.role === 'user').length;
-        return `[Context: ${userMessages} câu hỏi | ${count} tin nhắn | Tối đa ${this.maxHistoryMessages}]`;
+        return `[Vertex AI | Context: ${userMessages} câu hỏi | ${count} tin nhắn]`;
     }
 }
